@@ -237,6 +237,14 @@ select.control{ appearance: none; -webkit-appearance: none; padding-right: 30px;
   display: grid; place-items: center; font-size: 15px; line-height: 1;
 }
 .item-del:hover{ color: #fff; background: #d98aa0; border-color: #d98aa0; }
+.name-row{ display: flex; gap: 6px; align-items: center; }
+.name-row .control{ flex: 1; min-width: 0; }
+.split-btn{
+  flex: none; height: 32px; padding: 0 10px; border-radius: 9px; cursor: pointer;
+  border: 1px solid var(--accent); background: transparent; color: var(--accent);
+  font-size: 12px; letter-spacing: .04em;
+}
+.split-btn:hover{ color: #fff; background: var(--accent); }
 .grid3{ display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .add-item{
   width: 100%; height: 38px; border-radius: 10px;
@@ -1143,7 +1151,14 @@ body[data-view="ticket"] #panelWallet{ display:none; }
           <button class="link-mini" id="totalReset" type="button" hidden>恢复自动</button>
         </div>
                 <div class="money-row">
-          <span>折扣<span class="hint">收款百分比，100＝原价不显示</span></span>
+          <span>折扣方式</span>
+          <div class="role-seg" id="discountModeSeg">
+            <button type="button" data-mode="order" class="active">整单折扣</button>
+            <button type="button" data-mode="item">分项目折扣</button>
+          </div>
+        </div>
+        <div class="money-row" id="orderDiscountRow">
+          <span>整单折扣<span class="hint">收款百分比，100＝原价不显示</span></span>
           <input id="discount" type="number" class="control" inputmode="decimal" min="1" max="100" step="1" autocomplete="off" placeholder="100">
         </div>
 <div class="money-row">
@@ -1456,6 +1471,10 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
   function effTotal() {
     return state.total.trim() === '' ? autoTotal() : num(state.total);
   }
+  function isItemMode() { return state.discountMode === 'item'; }
+  function itemRate(it) { return isItemMode() ? parsePct(it.discount) / 100 : 1; }
+  function lineFinal(it) { return round2(lineSub(it) * itemRate(it)); }
+  function autoFinal() { return state.items.reduce(function (s, it) { return s + lineFinal(it); }, 0); }
   function discountPct() {
     var raw = parseFloat(state.discount);
     if (!isFinite(raw) || raw <= 0) return 100;
@@ -1473,7 +1492,16 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     return s + '折';
   }
   function afterDiscount() {
+    if (isItemMode()) return state.total.trim() === '' ? autoFinal() : num(state.total);
     return effTotal() * discountRate();
+  }
+  function syncDiscountModeUI() {
+    var seg = $('#discountModeSeg');
+    if (seg) seg.querySelectorAll('button').forEach(function (b) {
+      b.classList.toggle('active', b.dataset.mode === state.discountMode);
+    });
+    var row = $('#orderDiscountRow');
+    if (row) row.hidden = isItemMode();
   }
   function effPaid() {
     return state.paid.trim() === '' ? afterDiscount() : num(state.paid);
@@ -1571,6 +1599,9 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     slipEl.style.backgroundImage = 'none'; slipEl.style.backgroundSize = 'auto';
     var t = effTotal(), paid = effPaid();
     var lines = state.items.map(function (it, i) {
+      var _sub = lineSub(it), _fin = lineFinal(it);
+      var _amtSmall = esc(it.qty || '0') + ' 件';
+      if (isItemMode() && round2(_sub) !== round2(_fin)) _amtSmall = money(_sub, false) + ' · ' + esc(it.qty || '0') + ' 件';
       return '<div class="tk-item">' +
           '<div class="tk-no">' + String(i + 1).padStart(2, '0') + '</div>' +
           '<div class="tk-main">' +
@@ -1580,8 +1611,8 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
             '<div class="tk-sub">' + ROLE_LABEL(it.role) + ' · ' + esc(it.name || '—') + '</div>' +
             (it.note && it.note.trim() ? '<div class="tk-note">留言 · ' + esc(it.note.trim()) + '</div>' : '') +
           '</div>' +
-          '<div class="tk-amt"><b>' + money(lineSub(it), false) + '</b>' +
-            '<small>' + esc(it.qty || '0') + ' 件</small>' +
+          '<div class="tk-amt"><b>' + money(_fin, false) + '</b>' +
+            '<small>' + _amtSmall + '</small>' +
           '</div>' +
         '</div>';
     }).join('');
@@ -1611,9 +1642,10 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     var fTime = '<div class="tk-time"><span>' + tk.day + '</span><i></i><span>' + tk.min + '</span><i></i><span>共 ' + count + ' 项</span></div>';
     var fCols = '<div class="tk-cols"><span>明细 ITEM</span><span>数量 · 金额</span></div>';
     var fLines = '<div class="tk-lines">' + lines + '</div>';
-    var discSmall = discountRate() < 1 ? '<small style="margin-left:6px;color:var(--tk-ink-2)">' + discountLabel() + '</small>' : '';
+    var sumShown = isItemMode() ? autoFinal() : t;
+    var discSmall = (!isItemMode() && discountRate() < 1) ? '<small style="margin-left:6px;color:var(--tk-ink-2)">' + discountLabel() + '</small>' : '';
     var fSum = '<div class="tk-split"></div><div class="tk-sum">' +
-      '<div class="tk-sum-l"><small>TOTAL · 合计</small><b>' + money(t, false) + '</b>' + discSmall + '</div>' +
+      '<div class="tk-sum-l"><small>TOTAL · 合计</small><b>' + money(sumShown, false) + '</b>' + discSmall + '</div>' +
       '<div class="tk-stamp"><b>' + esc(state.stampText || '小鱼') + '</b><small>YU</small></div></div>';
     var _balCard = activeCard();
     var balText = _balCard ? money(round2(_balCard.balance), false) : money(0, false);
@@ -1624,7 +1656,7 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     function ledgerRow(k, en, v, hl) {
       return '<div class="tk-row' + (hl ? ' hl' : '') + '"><span class="tk-row-k">' + esc(k) + '<em>' + esc(en) + '</em></span><i class="tk-dots"></i><b class="tk-row-v">' + v + '</b></div>';
     }
-    var ledgerRows = ledgerRow('总单合计', 'TOTAL', money(t, false), false) +
+    var ledgerRows = ledgerRow('总单合计', 'TOTAL', money(sumShown, false), false) +
       ledgerRow('实付金额', 'PAID', money(paid, false), true) +
       ledgerRow('卡内余额', 'BALANCE', balText, false);
     var fLedger = '<div class="tk-ledger">' +
@@ -1718,7 +1750,10 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
             }).join('') +
           '</div></div>' +
         '<div class="field"><label>' + ROLE_LABEL(it.role) + '名称</label>' +
-          '<input class="control" data-k="name" value="' + esc(it.name) + '" autocomplete="off" aria-label="' + ROLE_LABEL(it.role) + '名称"></div>' +
+          (((it.role || 'peipei') === 'peipei')
+            ? '<div class="name-row"><input class="control" data-k="name" value="' + esc(it.name) + '" autocomplete="off" aria-label="陪陪名称"><button type="button" class="split-btn" data-split="' + i + '" title="按空格拆分多人分单">分单</button></div>'
+            : '<input class="control" data-k="name" value="' + esc(it.name) + '" autocomplete="off" aria-label="' + ROLE_LABEL(it.role) + '名称">') +
+        '</div>' +
         '<div class="field"><label>陪陪留言<span class="hint">显示在小票对应单项下方</span></label>' +
           '<input class="control" data-k="note" value="' + esc(it.note || '') + '" autocomplete="off" placeholder="陪陪结单备注" aria-label="陪陪留言"></div>' +
         '<div class="grid3">' +
@@ -1727,6 +1762,8 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
           '<div class="field"><label>金额</label>' +
             '<input class="control" data-k="amt" inputmode="decimal" value="' + esc(it.amt) + '" autocomplete="off" aria-label="金额"></div>' +
         '</div>' +
+        (isItemMode() ? '<div class="field"><label>折扣<span class="hint">收款百分比，100＝原价</span></label>' +
+          '<input class="control" data-k="discount" inputmode="decimal" min="1" max="100" step="1" value="' + esc(it.discount || '100') + '" autocomplete="off" aria-label="本项折扣"></div>' : '') +
       '</div>';
     }).join('');
   }
@@ -1966,11 +2003,14 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     var chargeRows = state.items.filter(function (it) { return it.role !== 'recharge'; });
     var rechargeSum = round2(rechargeRows.reduce(function (s, it) { return s + lineSub(it); }, 0));
     var chargeRaw = round2(chargeRows.reduce(function (s, it) { return s + lineSub(it); }, 0));
+    var chargeFinal = isItemMode()
+      ? round2(chargeRows.reduce(function (s, it) { return s + lineFinal(it); }, 0))
+      : round2(chargeRaw * discountRate());
     if (rechargeSum > 0 && !card) { toast('充值请先选择储蓄卡'); return; }
     var chargeAmt;
     if (chargeRows.length === 0) chargeAmt = 0;
     else if (rechargeRows.length === 0) chargeAmt = effPaid();
-    else chargeAmt = round2(chargeRaw * discountRate());
+    else chargeAmt = chargeFinal;
     if (!(chargeAmt > 0) && !(rechargeSum > 0)) return;
     var desc = state.items.map(function (it) { return it.name || it.type || ''; }).filter(Boolean).join('、');
     if (desc.length > 30) desc = desc.slice(0, 30) + '…';
@@ -2076,6 +2116,7 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     var m = {};
     Object.keys(DEFAULTS).forEach(function (k) { m[k] = saved[k] !== undefined ? saved[k] : DEFAULTS[k]; });
     if (m.discount === undefined) m.discount = '100';
+    if (m.discountMode !== 'item') m.discountMode = 'order';
     if (!Array.isArray(m.cards) || !m.cards.length) {
       var oldBal = typeof m.wBalance === 'number' && isFinite(m.wBalance) ? m.wBalance : 0;
       var oldR = Array.isArray(m.recharges) ? m.recharges : [];
@@ -2102,7 +2143,8 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     if (!Array.isArray(m.items) || !m.items.length) {
       m.items = DEFAULTS.items.map(function (x) { return Object.assign({}, x); });
     } else {
-      m.items.forEach(function (it) { if (it.note === undefined) it.note = ''; if (!it.role || !ROLE_LABELS[it.role]) it.role = 'peipei'; });
+      m.items.forEach(function (it) { if (it.note === undefined) it.note = ''; if (!it.role || !ROLE_LABELS[it.role]) it.role = 'peipei';
+        if (it.discount === undefined || it.discount === null) it.discount = '100'; });
     if (m.logoImg === undefined) m.logoImg = '';
     if (m.bgImg === undefined) m.bgImg = '';
     if (m.bgOpacity === undefined || !(m.bgOpacity > 0)) m.bgOpacity = 1;
@@ -2122,6 +2164,7 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     $('#total').value = state.total;
     $('#paid').value = state.paid;
     $('#discount').value = state.discount || '100';
+    syncDiscountModeUI();
     $('#dotToggle').setAttribute('aria-pressed', String(!!state.dotOn));
     $('#quote').value = state.quote;
     $('#name').value = state.name;
@@ -2648,9 +2691,26 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
       if (segBtn) {
         var segCard = segBtn.closest('.item-card');
         if (segCard) {
-          state.items[Number(segCard.dataset.idx)].role = segBtn.dataset.role;
+          var _ri = Number(segCard.dataset.idx);
+          state.items[_ri].role = segBtn.dataset.role;
+          if (segBtn.dataset.role === 'recharge' && state.discountMode !== 'item') {
+            state.discountMode = 'item';
+          }
+          syncDiscountModeUI();
           renderItems(); renderSlip(); save();
         }
+        return;
+      }
+      var split = e.target.closest('[data-split]');
+      if (split) {
+        var si = Number(split.dataset.split);
+        var sit = state.items[si];
+        var parts = (sit.name || '').trim().split(/\s+/).filter(Boolean);
+        if (parts.length < 2) { toast('名称中用空格隔开多人后再分单'); return; }
+        var base = Object.assign({}, sit);
+        var news = parts.map(function (p) { var o = Object.assign({}, base); o.name = p; return o; });
+        state.items.splice.apply(state.items, [si, 1].concat(news));
+        renderItems(); renderSlip(); save();
         return;
       }
       var del = e.target.closest('[data-del]');
@@ -2660,7 +2720,7 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
       renderItems(); renderSlip(); save();
     });
     $('#addItem').addEventListener('click', function () {
-      state.items.push({ type: '', sub: '', role: 'peipei', name: '', note: '', qty: '1', amt: '' });
+      state.items.push({ type: '', sub: '', role: 'peipei', name: '', note: '', qty: '1', amt: '', discount: '100' });
       renderItems(); renderSlip(); save();
       var last = $('#items').lastElementChild;
       if (last) { $('[data-k=name]', last).focus(); }
@@ -2693,6 +2753,13 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     });
     $('#discount').addEventListener('input', function (e) {
       state.discount = e.target.value; renderSlip(); save();
+    });
+    var modeSeg = $('#discountModeSeg');
+    if (modeSeg) modeSeg.addEventListener('click', function (e) {
+      var b = e.target.closest('button[data-mode]');
+      if (!b) return;
+      state.discountMode = b.dataset.mode;
+      syncDiscountModeUI(); renderItems(); renderSlip(); save();
     });
     $('#dotToggle').addEventListener('click', function () {
       state.dotOn = !state.dotOn;
@@ -2801,10 +2868,11 @@ var X={signature:"GIF",version:"89a",trailer:59,extensionIntroducer:33,applicati
     when: toLocalInput(new Date()),
     cur: '¥',
     no: 'HP-206031',
-    items: [{ type: '双排上分', sub: 'SHUANG PAI', role: 'peipei', name: '栗子', note: '', qty: '3', amt: '128' }],
+    items: [{ type: '双排上分', sub: 'SHUANG PAI', role: 'peipei', name: '栗子', note: '', qty: '3', amt: '128', discount: '100' }],
     total: '',
     paid: '',
     discount: '100',
+    discountMode: 'order',
     cards: [{ id: 'card-1', name: '默认储蓄卡', balance: 0, totalRecharge: 0, totalConsume: 0, discount: '100', recharges: [], consumptions: [] }],
     activeCardId: 'card-1',
     cashConsumptions: [],
